@@ -26,7 +26,7 @@ def send_status_cmd(cmd: str):
     write_cmd(cmd.encode("ascii"))
     resp = read_resp().decode("ascii", errors="replace")
 
-    if cmd.strip() == "G" and resp.startswith("{") and resp.endswith("}"):
+    if cmd.strip() in ("G", "YF") and resp.startswith("{") and resp.endswith("}"):
         return "0", resp
 
     if len(resp) < 2 or resp[1] != " " or resp[0] not in ("0", "1"):
@@ -40,8 +40,8 @@ def decode_ir_payload(payload: str) -> str:
     characters = []
     for value in values:
         byte = int(value.strip())
-        if byte == 4:
-            characters.append("\n")
+        if byte == 4 or byte == 10:
+            characters.append("\n\r")
         elif 32 <= byte <= 126:
             characters.append(chr(byte))
         else:
@@ -59,7 +59,10 @@ def uart_read() -> bytes:
     write_cmd(b"R")
     return read_resp()
 
-idle_timeout = 2.0
+# If you mirror Pico IR LED to IR receiver, you can send a test command to the HP41 calculator to verify the IR transmission. Uncomment the following line to send a test payload:
+#status, sent_payload = send_status_cmd("P {65,4,10,13,66}")
+
+idle_timeout = 6.0  #seconds needed to wait for HP41 between lines
 last_data_at = None
 while True:
     status, payload = send_status_cmd("G")
@@ -70,6 +73,7 @@ while True:
             break
         time.sleep(0.1)
         continue
+    #print(f"\nRaw payload: {payload!r}", flush=True)
     print(decode_ir_payload(payload), end="", flush=True)
     last_data_at = time.monotonic()
     time.sleep(0.05)

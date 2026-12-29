@@ -12,7 +12,7 @@
 #include "ir_receiver.h"
 #include "bme68x_pico.h"
 
-#define VERSION "1.0.61"
+#define VERSION "1.0.64"
 
 static const uint8_t IR_SELF_TEST_LINE[] = {
     'H','P','8','2','2','4','0','B',' ','S','E','L','F','-','T','E','S','T',

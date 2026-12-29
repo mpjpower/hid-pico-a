@@ -8,6 +8,10 @@
 #include "hardware/structs/adc.h"
 #include "hardware/structs/dma.h"
 #include "hardware/sync.h"
+#ifdef DEBUG
+#include "hardware/uart.h"
+#include <stdio.h>
+#endif
 
 #include <string.h>
 
@@ -33,7 +37,7 @@
 #define IR_UNLEARNED_ON_MARGIN 450u
 #define IR_UNLEARNED_OFF_MARGIN 225u
 #define IR_MIN_PULSE_SCORE 400u
-#define IR_MIN_SIGNAL_ENERGY 128u
+#define IR_MIN_SIGNAL_ENERGY 32768u
 #define IR_HALF_BIT_SAMPLES 214u
 #define IR_MIN_EDGE_SPACING_SAMPLES 150u
 #define IR_START_TOLERANCE_SAMPLES 45u
@@ -201,6 +205,102 @@ static uint8_t s_rx_ring[IR_RX_RING_SIZE];
 static volatile uint16_t s_rx_head;
 static volatile uint16_t s_rx_tail;
 
+#ifdef DEBUG
+
+#define IR_LOG_SIZE 64u
+#define IR_LOG_SLOT_LEAD 40u
+
+typedef struct {
+    uint32_t number, origin, bursts, mask, overruns;
+    uint16_t code, on_threshold, off_threshold;
+    uint8_t ok, edges, rejected, edge_count;
+    uint16_t edge_times[IR_FRAME_MAX_EDGES];
+    uint16_t slot_score[IR_DATA_HALF_BITS];
+    uint16_t slot_level[IR_DATA_HALF_BITS];
+} ir_log_record_t;
+
+static ir_log_record_t s_log[IR_LOG_SIZE];
+static volatile uint32_t s_log_head, s_log_tail, s_log_dropped;
+static uint16_t s_slot_score[IR_DATA_HALF_BITS];
+static uint16_t s_slot_level[IR_DATA_HALF_BITS];
+
+static void ir_log_slot_max(uint16_t *values, uint16_t value) {
+    if (!s_frame_collecting) {
+        return;
+    }
+    uint32_t slot = (s_sample_index - s_frame_origin_sample + IR_LOG_SLOT_LEAD) /
+                    IR_HALF_BIT_SAMPLES;
+    if (slot >= 1u && slot <= IR_DATA_HALF_BITS && value > values[slot - 1u]) {
+        values[slot - 1u] = value;
+    }
+}
+
+static void ir_log_capture(uint16_t code, uint32_t mask, bool ok) {
+    if (s_log_head - s_log_tail >= IR_LOG_SIZE) {
+        s_log_dropped++;
+        return;
+    }
+    ir_log_record_t *r = &s_log[s_log_head % IR_LOG_SIZE];
+    r->number = s_frames_completed;
+    r->origin = s_frame_origin_sample;
+    r->bursts = s_bursts_detected;
+    r->overruns = s_fifo_overruns;
+    r->mask = mask;
+    r->code = code;
+    r->on_threshold = s_on_threshold;
+    r->off_threshold = s_off_threshold;
+    r->ok = ok;
+    r->edges = s_frame_edge_count;
+    r->rejected = s_frame_rejected_edges;
+    r->edge_count = s_frame_edge_time_count;
+    memcpy(r->edge_times, s_frame_edge_times, sizeof(r->edge_times));
+    memcpy(r->slot_score, s_slot_score, sizeof(r->slot_score));
+    memcpy(r->slot_level, s_slot_level, sizeof(r->slot_level));
+    __compiler_memory_barrier();
+    s_log_head++;
+}
+
+static size_t ir_log_list(char *text, size_t size, size_t used, const char *label,
+                          const uint16_t *values, size_t count) {
+    used += snprintf(text + used, size - used, "\r\n %s", label);
+    for (size_t i = 0; i < count; i++) {
+        used += snprintf(text + used, size - used, " %u", values[i]);
+    }
+    return used;
+}
+
+void ir_receiver_log_task(void) {
+    static char text[768];
+    static size_t length, position;
+
+    if (position == length) {
+        if (s_log_tail == s_log_head) {
+            return;
+        }
+        const ir_log_record_t *r = &s_log[s_log_tail % IR_LOG_SIZE];
+        size_t used = snprintf(text, sizeof(text),
+            "F%lu %s byte=%u code=%03X mask=%06lX e=%u r=%u t=%u/%u at=%lu br=%lu ov=%lu drop=%lu",
+            (unsigned long) r->number, r->ok ? "OK" : "BAD", r->code & 0xFFu, r->code,
+            (unsigned long) r->mask, r->edges, r->rejected,
+            r->on_threshold, r->off_threshold, (unsigned long) r->origin,
+            (unsigned long) r->bursts, (unsigned long) r->overruns,
+            (unsigned long) s_log_dropped);
+        used = ir_log_list(text, sizeof(text), used, "edges", r->edge_times, r->edge_count);
+        used = ir_log_list(text, sizeof(text), used, "score", r->slot_score, IR_DATA_HALF_BITS);
+        used = ir_log_list(text, sizeof(text), used, "level", r->slot_level, IR_DATA_HALF_BITS);
+        used += snprintf(text + used, sizeof(text) - used, "\r\n");
+        length = used;
+        position = 0;
+        s_log_tail++;
+    }
+
+    while (position < length && uart_is_writable(uart0)) {
+        uart_putc_raw(uart0, text[position++]);
+    }
+}
+
+#endif
+
 static void ir_receiver_queue_byte(uint8_t byte) {
     uint16_t next_head = (uint16_t) ((s_rx_head + 1u) & IR_RX_RING_MASK);
     if (next_head != s_rx_tail) {
@@ -355,7 +455,12 @@ static void ir_receiver_finalize_frame(void) {
         }
     }
 
-    if (!ir_receiver_build_code(&code)) {
+    // HP48GX bytes 4 and 32 arrive without their final pulse. The missing bit
+    // reads as 0, and the parity check below must still confirm it.
+    bool only_last_bit_empty =
+        (half_bit_mask & 0xC00000u) == 0u &&
+        ((half_bit_mask ^ (half_bit_mask >> 1)) & 0x155555u) == 0x155555u;
+    if (!ir_receiver_build_code(&code) && !only_last_bit_empty) {
         timing_valid = false;
     }
 
@@ -367,6 +472,11 @@ static void ir_receiver_finalize_frame(void) {
     s_last_frame_rejected_edges = s_frame_rejected_edges;
 
     bool frame_valid = timing_valid && ir_receiver_check_parity(code);
+
+    #ifdef DEBUG
+    ir_log_capture(code, half_bit_mask, frame_valid);
+    #endif
+
     if (!frame_valid && s_frame_edge_count >= IR_FAILED_FRAME_MIN_EDGES) {
         s_failed_frames++;
         s_failed_half_bit_mask = half_bit_mask;
@@ -396,6 +506,12 @@ static void ir_receiver_finalize_frame(void) {
 
 static void ir_receiver_begin_frame(uint32_t edge_sample) {
     memset(s_frame_hits, 0, sizeof(s_frame_hits));
+
+    #ifdef DEBUG
+    memset(s_slot_score, 0, sizeof(s_slot_score));
+    memset(s_slot_level, 0, sizeof(s_slot_level));
+    #endif
+
     s_frame_edge_count = 0;
     s_frame_rejected_edges = 0;
     s_frame_edge_time_count = 0;
@@ -451,6 +567,10 @@ static void ir_receiver_process_sample(uint16_t sample) {
     int32_t difference = (int32_t) sample - baseline;
     uint16_t magnitude = (uint16_t) (difference < 0 ? -difference : difference);
 
+    #ifdef DEBUG
+    ir_log_slot_max(s_slot_level, magnitude);
+    #endif
+
     if (!s_in_burst) {
         s_baseline_q8 += (((int32_t) sample << 8) - s_baseline_q8) >> IR_BASELINE_SHIFT;
         s_noise_q8 += (((int32_t) magnitude << 8) - s_noise_q8) >> IR_NOISE_SHIFT;
@@ -483,6 +603,10 @@ static void ir_receiver_process_sample(uint16_t sample) {
             score = (uint16_t) (normalized_score > IR_CARRIER_SCORE_SCALE ?
                                 IR_CARRIER_SCORE_SCALE : normalized_score);
         }
+
+        #ifdef DEBUG
+        ir_log_slot_max(s_slot_score, score);
+        #endif
 
         if (s_in_burst) {
             ir_receiver_update_pulse_score(score);

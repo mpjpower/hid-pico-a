@@ -50,6 +50,9 @@ typedef struct {
 } ir_receiver_failure_status_t;
 
 void ir_receiver_init(void);
+#ifdef DEBUG
+void ir_receiver_log_task(void);
+#endif
 void ir_receiver_get_acquisition_status(ir_receiver_acquisition_status_t *status);
 void ir_receiver_get_burst_status(ir_receiver_burst_status_t *status);
 void ir_receiver_get_decode_status(ir_receiver_decode_status_t *status);

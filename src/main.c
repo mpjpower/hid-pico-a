@@ -50,6 +50,10 @@ int main() {
         tud_task(); // Handle USB tasks
         ir_printer_task();
         hid_transport_task();
+
+        #ifdef DEBUG
+        ir_receiver_log_task();
+        #endif
     }
 
     return 0;

@@ -1,7 +1,9 @@
 build/
 build-*/
 
-.DS_Store
+.DS_Store/
+.venv_backup/
+screenlog.*
 
 # Keep shared VS Code project config, ignore local machine-specific settings.
 .vscode/*

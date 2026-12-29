@@ -41,5 +41,11 @@
     "raspberry-pi-pico.ninjaPath": "${HOME}/.pico-sdk/ninja/v1.12.1/ninja",
     "chat.tools.terminal.autoApprove": {
         "cmake": true
+    },
+    "python.analysis.extraPaths": [
+        "${HOME}/.vscode/extensions/andreabaccin.vscode-hpprime-1.0.5/stubs"
+    ],
+    "python.analysis.diagnosticSeverityOverrides": {
+        "reportMissingModuleSource": "none"
     }
 }
