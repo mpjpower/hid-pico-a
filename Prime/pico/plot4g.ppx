@@ -1,0 +1,225 @@
+#pragma mode(separator(.,;) integer(h32))
+
+//==========================================================================
+// Plot 4 small autoscaled bar charts by Mark Power
+//
+// Plot4g(data, list_of_columns, time_col, valid_col, axes_titles)
+//
+//==========================================================================
+//
+// GUI Constants
+LOCAL TEXT_X:=45;
+LOCAL TEXT_Y:=1;
+LOCAL TEXT_COLOUR:=RGB(0,0,0);
+LOCAL LEGEND_COLOUR:=RGB(32,32,32);
+LOCAL SMALL_FONT:=2;
+LOCAL TEXT_OFFSET:=6;
+LOCAL LOWER_GRAPH_Y:=114;
+
+LOCAL GRAPH_X:=30;
+LOCAL GRAPH_Y:=15;
+LOCAL GRAPH_WIDTH:=120;
+LOCAL GRAPH_HEIGHT:=90;
+LOCAL AXES_COLOUR:=RGB(0,0,0);
+LOCAL GRID_COLOUR:=RGB(240,240,240);
+
+LOCAL LINE_COLOUR:=RGB(0,0,128,128);
+LOCAL BG_COLOUR:=RGB(255,255,255);
+
+//==========================================================================
+// Draw a single small graph outline to G1
+//==========================================================================
+
+draw_one_small(offset_x, offset_y)
+BEGIN
+  // Vertical Grid Lines
+  LINE_P(G1, GRAPH_X+GRAPH_WIDTH/3+offset_x,   GRAPH_Y+offset_y, GRAPH_X+GRAPH_WIDTH/3+offset_x,   GRAPH_Y+GRAPH_HEIGHT+offset_y+4, GRID_COLOUR);
+  LINE_P(G1, GRAPH_X+GRAPH_WIDTH*2/3+offset_x, GRAPH_Y+offset_y, GRAPH_X+GRAPH_WIDTH*2/3+offset_x, GRAPH_Y+GRAPH_HEIGHT+offset_y+4, GRID_COLOUR);
+  LINE_P(G1, GRAPH_X+GRAPH_WIDTH+offset_x,     GRAPH_Y+offset_y, GRAPH_X+GRAPH_WIDTH+offset_x,     GRAPH_Y+GRAPH_HEIGHT+offset_y+4, GRID_COLOUR);
+
+  // Horizontal Grid Lines
+
+  LINE_P(G1, GRAPH_X+offset_x-4, GRAPH_Y+GRAPH_HEIGHT*0+offset_y,   GRAPH_X+GRAPH_WIDTH+offset_x, GRAPH_Y+GRAPH_HEIGHT*0+offset_y,   GRID_COLOUR);
+  LINE_P(G1, GRAPH_X+offset_x-4, GRAPH_Y+GRAPH_HEIGHT/4+offset_y,   GRAPH_X+GRAPH_WIDTH+offset_x, GRAPH_Y+GRAPH_HEIGHT/4+offset_y,   GRID_COLOUR);
+  LINE_P(G1, GRAPH_X+offset_x-4, GRAPH_Y+GRAPH_HEIGHT/2+offset_y,   GRAPH_X+GRAPH_WIDTH+offset_x, GRAPH_Y+GRAPH_HEIGHT/2+offset_y,   GRID_COLOUR);
+  LINE_P(G1, GRAPH_X+offset_x-4, GRAPH_Y+GRAPH_HEIGHT*3/4+offset_y, GRAPH_X+GRAPH_WIDTH+offset_x, GRAPH_Y+GRAPH_HEIGHT*3/4+offset_y, GRID_COLOUR);
+
+  // Axes
+
+  LINE_P(G1, GRAPH_X+offset_x-1, GRAPH_Y+offset_y, GRAPH_X+offset_x-1, GRAPH_Y+GRAPH_HEIGHT+offset_y+1, AXES_COLOUR);
+  LINE_P(G1, GRAPH_X+offset_x, GRAPH_Y+GRAPH_HEIGHT+offset_y+1, GRAPH_X+GRAPH_WIDTH+offset_x, GRAPH_Y+GRAPH_HEIGHT+offset_y+1, AXES_COLOUR);
+END;
+
+//==========================================================================
+// Draw the four axes to G1
+//==========================================================================
+
+draw_all_static(axes_titles)
+BEGIN
+  TEXTOUT_P(axes_titles(1), G1, TEXT_X, TEXT_Y, SMALL_FONT, TEXT_COLOUR);
+  TEXTOUT_P(axes_titles(2), G1, TEXT_X+160, TEXT_Y, SMALL_FONT, TEXT_COLOUR);
+  TEXTOUT_P(axes_titles(3), G1, TEXT_X,  TEXT_Y+LOWER_GRAPH_Y, SMALL_FONT, TEXT_COLOUR);
+  TEXTOUT_P(axes_titles(4), G1, TEXT_X+160, TEXT_Y+LOWER_GRAPH_Y, SMALL_FONT, TEXT_COLOUR);
+
+  draw_one_small(0,0);
+  draw_one_small(160,0);
+  draw_one_small(0, LOWER_GRAPH_Y);
+  draw_one_small(160,LOWER_GRAPH_Y);
+END;
+
+//==========================================================================
+// Find the min and max of each specified column and time range
+//==========================================================================
+
+find_min_and_max(data, list_of_columns, time_col, valid_col)
+BEGIN
+  LOCAL j;
+  LOCAL k;
+  LOCAL start_row:=1;
+  LOCAL mat_size:=SIZE(data);
+  LOCAL num_rows:=mat_size(1);
+  LOCAL num_cols:=mat_size(2);
+  LOCAL min_max_mat:=MAKEMAT(0, 2, SIZE(list_of_columns));
+  LOCAL max_time:=0;
+
+  IF time_col THEN
+    max_time:=data(num_rows,time_col);    // Assume latest time is always the last row in the matrix
+  END;
+
+  FOR k FROM 1 TO SIZE(list_of_columns) DO
+    min_max_mat(1,k):=FLOOR(data(num_rows,list_of_columns(k)));     // Set min of col to last data entry for col
+    min_max_mat(2,k):=CEILING(data(num_rows,list_of_columns(k)));   // Set max of col to last data entry for col
+  END;
+
+  // Only use values which will fit on the screen (GRAPH_WIDTH)
+  IF num_rows > GRAPH_WIDTH THEN
+    start_row:=num_rows-GRAPH_WIDTH+1;
+  END;
+
+  // For each measurement row in the matrix, look for a min and max value
+
+  FOR j FROM start_row TO num_rows-1 DO
+    FOR k FROM 1 TO SIZE(list_of_columns) DO
+      IF data(j,valid_col) THEN
+        min_max_mat(1,k):=FLOOR(MIN(min_max_mat(1,k),data(j,list_of_columns(k))));
+        min_max_mat(2,k):=CEILING(MAX(min_max_mat(2,k),data(j,list_of_columns(k))));
+      END;
+    END;
+  END;
+
+  // Ensure that min and max are not the same
+
+  FOR k FROM 1 TO SIZE(list_of_columns) DO
+    IF min_max_mat(1,k) == min_max_mat(2,k) THEN
+      min_max_mat(1,k):=min_max_mat(1,k)-1;
+    END;
+  END;
+
+  RETURN({max_time, min_max_mat});
+END;
+
+//==========================================================================
+// Graph the multiple measurements to the screen
+//==========================================================================
+
+EXPORT Plot4g(incoming_data, list_of_columns, time_col, valid_col, axes_titles, graph_comment)
+BEGIN
+  LOCAL d;
+  LOCAL j;
+  LOCAL k;
+  LOCAL t:="";
+  LOCAL time_min_max;
+  LOCAL time_max;
+  LOCAL min_max;
+  LOCAL start_row:=1;
+
+  LOCAL data:=incoming_data;
+  LOCAL mat_size:=SIZE(data);
+  LOCAL num_rows:=mat_size(1);
+  LOCAL num_cols:=mat_size(2);
+
+  DIMGROB_P(G1,320,240, BG_COLOUR);
+
+  // Draw the graph decoration and titles
+  draw_all_static(axes_titles);
+
+  // Find min and max values to autoscale the graphs
+  time_min_max:=find_min_and_max(data, list_of_columns, time_col, valid_col);
+  time_max:=time_min_max(1);
+  min_max:=time_min_max(2);
+
+
+  // Only use values which will fit on the screen (GRAPH_WIDTH)
+  IF num_rows > GRAPH_WIDTH THEN
+    start_row:=num_rows-GRAPH_WIDTH+1;
+  END;
+
+  // Draw the dynamic data
+
+  LOCAL val, min, max, pct;
+  LOCAL col:=0;
+
+  FOR j FROM start_row TO num_rows DO
+
+    d:=data(j, valid_col);
+    col:=col+1; // The display column the data will be drawn at, regardless of matrix size
+
+    IF d THEN
+      k:=list_of_columns(1);
+      val:=data(j,k);
+      min:=min_max(1,1);
+      max:=min_max(2,1);
+      pct:=(val-min)/(max-min);
+
+      LINE_P(G1, GRAPH_X+col,     GRAPH_HEIGHT-pct*GRAPH_HEIGHT+GRAPH_Y, GRAPH_X+col, GRAPH_Y+GRAPH_HEIGHT, LINE_COLOUR);
+
+      k:=list_of_columns(2);
+      val:=data(j,k);
+      min:=min_max(1,2);
+      max:=min_max(2,2);
+      pct:=(val-min)/(max-min);
+
+      LINE_P(G1, GRAPH_X+col+160, GRAPH_HEIGHT-pct*GRAPH_HEIGHT+GRAPH_Y, GRAPH_X+col+160, GRAPH_Y+GRAPH_HEIGHT, LINE_COLOUR);
+
+      k:=list_of_columns(3);
+      val:=data(j, k);
+      min:=min_max(1, 3);
+      max:=min_max(2, 3);
+      pct:=(val-min)/(max-min);
+
+      LINE_P(G1, GRAPH_X+col,     GRAPH_HEIGHT-pct*GRAPH_HEIGHT+GRAPH_Y+LOWER_GRAPH_Y, GRAPH_X+col, GRAPH_Y+GRAPH_HEIGHT+LOWER_GRAPH_Y, LINE_COLOUR);
+
+      k:=list_of_columns(4);
+      val:=data(j,k);
+      min:=min_max(1,4);
+      max:=min_max(2,4);
+      pct:=(val-min)/(max-min);
+
+      LINE_P(G1, GRAPH_X+col+160, GRAPH_HEIGHT-pct*GRAPH_HEIGHT+GRAPH_Y+LOWER_GRAPH_Y, GRAPH_X+col+160, GRAPH_Y+GRAPH_HEIGHT+LOWER_GRAPH_Y, LINE_COLOUR);
+    END;
+  END;
+
+  // Show the min and max values on each graph
+  TEXTOUT_P(STRING(ROUND(min_max(2,1),1)),G1, 1, GRAPH_Y-TEXT_OFFSET, SMALL_FONT, TEXT_COLOUR);
+  TEXTOUT_P(STRING(ROUND((min_max(1,1)+min_max(2,1))/2, 1)), G1, 1, GRAPH_Y+GRAPH_HEIGHT/2-TEXT_OFFSET, SMALL_FONT, TEXT_COLOUR);
+  TEXTOUT_P(STRING(ROUND(min_max(1,1),1)),G1, 1, GRAPH_Y+GRAPH_HEIGHT-TEXT_OFFSET, SMALL_FONT, TEXT_COLOUR  );
+
+  TEXTOUT_P(STRING(ROUND(min_max(2,2),1)), G1, 161, GRAPH_Y-TEXT_OFFSET, SMALL_FONT, TEXT_COLOUR);
+  TEXTOUT_P(STRING(ROUND((min_max(1,2)+min_max(2,2))/2, 1)), G1, 161, GRAPH_Y+GRAPH_HEIGHT/2-TEXT_OFFSET, SMALL_FONT, TEXT_COLOUR);
+  TEXTOUT_P(STRING(ROUND(min_max(1,2),1)), G1, 161, GRAPH_Y+GRAPH_HEIGHT-TEXT_OFFSET, SMALL_FONT, TEXT_COLOUR);
+
+  TEXTOUT_P(STRING(ROUND(min_max(2,3),0)), G1, 1, GRAPH_Y+LOWER_GRAPH_Y-TEXT_OFFSET, SMALL_FONT, TEXT_COLOUR);
+  TEXTOUT_P(STRING(ROUND(min_max(1,3),0)), G1, 1, GRAPH_Y+GRAPH_HEIGHT+LOWER_GRAPH_Y-TEXT_OFFSET, SMALL_FONT, TEXT_COLOUR);
+
+  TEXTOUT_P(STRING(ROUND(min_max(2,4),0)), G1, 161, GRAPH_Y+LOWER_GRAPH_Y-TEXT_OFFSET, SMALL_FONT, TEXT_COLOUR);
+  TEXTOUT_P(STRING(ROUND(min_max(1,4),0)), G1, 161, GRAPH_Y+GRAPH_HEIGHT+LOWER_GRAPH_Y-TEXT_OFFSET, SMALL_FONT, TEXT_COLOUR);
+
+  IF SIZE(graph_comment) THEN
+    t:=graph_comment+" ";
+  END;
+
+  t:=t+"Last: "+→HMS(time_max);
+  TEXTOUT_P(t, G1, 1, 240-14, SMALL_FONT, LEGEND_COLOUR);
+
+  BLIT_P(G0, G1);
+END;
