@@ -135,8 +135,8 @@ BEGIN
 END;
 
 //==========================================================================
-// Check if ft260 and bme680 are connected, take sensor readings and output
-// the results to the GUI
+// Check if the pico and bme68x are connected, take sensor readings and 
+// output the results to the GUI
 //==========================================================================
 
 EXPORT BME68xGUI() 
@@ -208,8 +208,8 @@ BEGIN
 END;
 
 //==========================================================================
-// Check if ft260 and bme680 are connected, take sensor readings and output
-// the results to the terminal
+// Check if the pico and bme68x are connected, take sensor readings and 
+// output the results to the terminal
 //==========================================================================
 
 EXPORT BME68xTest() 
